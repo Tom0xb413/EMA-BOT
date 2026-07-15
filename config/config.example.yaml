@@ -59,3 +59,15 @@ notifiers:
     webhook_url: "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=YOUR_KEY_HERE"
     # 可选：消息前缀
     mention_all: false
+
+
+# Web 配置界面（密码登录）
+web:
+  enabled: true
+  host: 127.0.0.1
+  port: 8080
+  # Session 签名密钥，请改成随机长字符串
+  secret_key: "change-me-to-a-long-random-string"
+  # 首次可用明文密码；保存配置后会自动转为 password_hash
+  password: "admin123"
+  # 也可用环境变量 EMA_WEB_PASSWORD / EMA_WEB_SECRET 覆盖

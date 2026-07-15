@@ -10,6 +10,7 @@
 - 多数据源：Binance、OKX、Gate.io（公开 REST K 线，无需 API Key）
 - 推送平台：企业微信机器人（可扩展）
 - 本地状态去重：同一根 K 线同一信号只提醒一次
+- **Web 配置界面**：密码登录后可视化管理标的 / 策略 / 推送
 
 ## 交易所 API 说明
 
@@ -40,7 +41,34 @@ python -m ema_bot.main --config config/config.yaml
 
 # 或只跑一轮（适合 crontab）
 python -m ema_bot.main --config config/config.yaml --once
+
+# 4. 启动 Web 配置界面（默认 http://127.0.0.1:8080/login）
+python -m ema_bot.web --config config/config.yaml
+# 默认示例密码见 config 中 web.password（请尽快修改）
 ```
+
+
+## Web 配置界面
+
+```bash
+python -m ema_bot.web --config config/config.yaml
+# 浏览器打开 http://127.0.0.1:8080/login
+```
+
+配置项（`config.yaml` 的 `web` 段）：
+
+```yaml
+web:
+  enabled: true
+  host: 127.0.0.1
+  port: 8080
+  secret_key: "change-me-to-a-long-random-string"
+  password: "admin123"   # 首次可用明文；在界面改密后自动存为 password_hash
+```
+
+- 登录后可编辑：扫描间隔、EMA 策略、周期、标的、企业微信 Webhook、Web 密码
+- 也可用环境变量 `EMA_WEB_PASSWORD` / `EMA_WEB_SECRET` 覆盖
+- 未登录无法访问 `/api/config` 与配置页
 
 ## 配置示例
 
@@ -87,7 +115,8 @@ src/ema_bot/
   notifiers/            # 企业微信推送
   state/                # 去重状态
   scanner.py            # 扫描编排
-  main.py               # 入口
+  main.py               # 扫描入口
+  web/                  # 密码登录的 Web 配置界面
 tests/                  # 单元测试
 ```
 

@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>配置 · EMA Bot</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=Syne:wght@600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body class="page-config">
+  <header class="topbar">
+    <div class="topbar-brand">
+      <span class="brand-mark">EMA BOT</span>
+      <span class="topbar-sep">配置中心</span>
+    </div>
+    <form method="post" action="/logout">
+      <button type="submit" class="btn btn-ghost">退出</button>
+    </form>
+  </header>
+
+  <main class="config-main">
+    <section class="section" id="section-general">
+      <h2>基础设置</h2>
+      <p class="section-desc">扫描节奏与日志级别</p>
+      <div class="grid-2">
+        <label class="field">
+          <span>扫描间隔（秒）</span>
+          <input id="scan_interval_seconds" type="number" min="10" step="1" />
+        </label>
+        <label class="field">
+          <span>日志级别</span>
+          <select id="log_level">
+            <option>DEBUG</option>
+            <option>INFO</option>
+            <option>WARNING</option>
+            <option>ERROR</option>
+          </select>
+        </label>
+      </div>
+    </section>
+
+    <section class="section" id="section-strategy">
+      <h2>默认交叉策略</h2>
+      <p class="section-desc">未单独覆盖的标的将使用此策略</p>
+      <div class="grid-2">
+        <label class="field">
+          <span>快线 EMA</span>
+          <input id="fast_period" type="number" min="1" />
+        </label>
+        <label class="field">
+          <span>慢线 EMA</span>
+          <input id="slow_period" type="number" min="2" />
+        </label>
+        <label class="field">
+          <span>提醒类型</span>
+          <select id="alert_on">
+            {% for opt in alert_on_options %}
+            <option value="{{ opt }}">{{ opt }}</option>
+            {% endfor %}
+          </select>
+        </label>
+        <label class="field checkbox-field">
+          <span>仅已收盘 K 线</span>
+          <input id="closed_candle_only" type="checkbox" />
+        </label>
+      </div>
+      <fieldset class="chip-fieldset">
+        <legend>监控周期</legend>
+        <div id="intervals" class="chip-row">
+          {% for iv in intervals %}
+          <label class="chip"><input type="checkbox" value="{{ iv }}" /><span>{{ iv }}</span></label>
+          {% endfor %}
+        </div>
+      </fieldset>
+    </section>
+
+    <section class="section" id="section-symbols">
+      <div class="section-head">
+        <div>
+          <h2>关注标的</h2>
+          <p class="section-desc">币安 / OKX / Gate 交易对</p>
+        </div>
+        <button type="button" class="btn btn-secondary" id="btn-add-symbol">添加标的</button>
+      </div>
+      <div id="symbols-list" class="stack"></div>
+    </section>
+
+    <section class="section" id="section-notifiers">
+      <h2>推送平台</h2>
+      <p class="section-desc">当前支持企业微信机器人</p>
+      <div id="notifiers-list" class="stack"></div>
+    </section>
+
+    <section class="section" id="section-web">
+      <h2>Web 访问安全</h2>
+      <p class="section-desc">修改登录密码与监听地址（改密后立即生效于下次登录）</p>
+      <div class="grid-2">
+        <label class="field">
+          <span>监听地址</span>
+          <input id="web_host" type="text" />
+        </label>
+        <label class="field">
+          <span>端口</span>
+          <input id="web_port" type="number" min="1" max="65535" />
+        </label>
+        <label class="field">
+          <span>新密码（留空则不修改）</span>
+          <input id="web_new_password" type="password" autocomplete="new-password" placeholder="输入新密码" />
+        </label>
+        <label class="field checkbox-field">
+          <span>启用 Web 界面</span>
+          <input id="web_enabled" type="checkbox" />
+        </label>
+      </div>
+    </section>
+
+    <div class="save-bar">
+      <p id="save-status" class="save-status" aria-live="polite"></p>
+      <button type="button" class="btn btn-primary" id="btn-save">保存配置</button>
+    </div>
+  </main>
+
+  <template id="tpl-symbol">
+    <div class="item-row symbol-row">
+      <label class="field"><span>名称</span><input class="sym-name" type="text" placeholder="BTC" /></label>
+      <label class="field"><span>交易所</span>
+        <select class="sym-exchange">
+          {% for ex in exchanges %}
+          <option value="{{ ex }}">{{ ex }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label class="field"><span>交易对</span><input class="sym-symbol" type="text" placeholder="BTCUSDT" /></label>
+      <button type="button" class="btn btn-ghost btn-remove" title="删除">删除</button>
+    </div>
+  </template>
+
+  <template id="tpl-notifier">
+    <div class="item-row notifier-row">
+      <label class="field checkbox-field"><span>启用</span><input class="ntf-enabled" type="checkbox" /></label>
+      <label class="field grow"><span>企业微信 Webhook</span><input class="ntf-webhook" type="text" placeholder="https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=..." /></label>
+      <label class="field checkbox-field"><span>@所有人</span><input class="ntf-mention" type="checkbox" /></label>
+    </div>
+  </template>
+
+  <script>
+    window.__EMA_META__ = {
+      exchanges: {{ exchanges | tojson }},
+      intervals: {{ intervals | tojson }},
+      alertOn: {{ alert_on_options | tojson }}
+    };
+  </script>
+  <script src="/static/config.js"></script>
+  <script src="/static/motion.js"></script>
+</body>
+</html>
