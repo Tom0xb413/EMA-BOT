@@ -1,0 +1,61 @@
+# EMA 均线交叉提醒机器人配置示例
+# 复制为 config.yaml 后按需修改
+
+# 扫描间隔（秒），建议不少于 60
+scan_interval_seconds: 60
+
+# 日志级别：DEBUG / INFO / WARNING / ERROR
+log_level: INFO
+
+# 状态文件路径（用于去重，避免同一根 K 线重复提醒）
+state_file: data/state.json
+
+# 默认交叉策略（可被单个标的覆盖）
+strategy:
+  # 快线 / 慢线 EMA 周期
+  fast_period: 50
+  slow_period: 100
+  # 监控的 K 线周期，支持：1m 3m 5m 15m 30m 1h 2h 4h 6h 8h 12h 1d 1w
+  intervals:
+    - 4h
+    - 8h
+    - 1d
+  # golden = 金叉(快线上穿慢线), death = 死叉(快线下穿慢线), both = 两者都提醒
+  alert_on: both
+  # 是否仅在“已收盘”的 K 线上判定交叉（推荐 true，减少假信号）
+  closed_candle_only: true
+
+# 关注标的列表
+# exchange: binance | okx | gate
+# symbol 格式按交易所约定：
+#   binance: BTCUSDT / ETHUSDT（现货；代币化股票若已上线同理）
+#   okx:     BTC-USDT / ETH-USDT（现货；链上/代币化股票按 OKX 交易对填写）
+#   gate:    BTC_USDT / ETH_USDT（现货；Gate Stock 交易对按官方格式填写）
+symbols:
+  - name: BTC
+    exchange: binance
+    symbol: BTCUSDT
+    # 可选：覆盖默认策略
+    # strategy:
+    #   fast_period: 20
+    #   slow_period: 60
+    #   intervals: [4h, 1d]
+    #   alert_on: golden
+
+  - name: ETH
+    exchange: okx
+    symbol: ETH-USDT
+
+  - name: SOL
+    exchange: gate
+    symbol: SOL_USDT
+
+# 推送平台（可配置多个，当前已实现企业微信机器人）
+notifiers:
+  - type: wecom
+    enabled: true
+    # 企业微信群机器人 Webhook 完整 URL
+    # 获取方式：群聊 -> 添加群机器人 -> 复制 Webhook
+    webhook_url: "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=YOUR_KEY_HERE"
+    # 可选：消息前缀
+    mention_all: false
