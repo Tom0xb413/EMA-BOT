@@ -1,7 +1,7 @@
-"""配置加载与校验模块。
+"""配置加载、校验与持久化模块。
 
 负责从 YAML 读取用户配置，合并默认策略，并校验交易所、周期、推送参数的合法性，
-避免运行期因配置错误导致静默失败。
+避免运行期因配置错误导致静默失败。Web 配置界面也通过本模块读写配置。
 
 @author Tom
 @since 2026-07-15
@@ -9,6 +9,11 @@
 
 from __future__ import annotations
 
+import copy
+import hashlib
+import hmac
+import os
+import secrets
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -32,6 +37,7 @@ SUPPORTED_INTERVALS = {
     "1w",
 }
 SUPPORTED_ALERT_ON = {"golden", "death", "both"}
+PASSWORD_HASH_PREFIX = "pbkdf2_sha256"
 
 
 @dataclass
@@ -124,6 +130,36 @@ class WeComNotifierConfig:
 
 
 @dataclass
+class WebConfig:
+    """Web 配置界面设置。
+
+    Attributes:
+        enabled: 是否启用 Web 服务。
+        host: 监听地址。
+        port: 监听端口。
+        secret_key: Session 签名密钥。
+        password: 明文密码（仅兼容旧配置；优先使用 password_hash）。
+        password_hash: PBKDF2 密码哈希。
+    """
+
+    enabled: bool = True
+    host: str = "127.0.0.1"
+    port: int = 8080
+    secret_key: str = ""
+    password: str = ""
+    password_hash: str = ""
+
+    def validate(self) -> None:
+        """校验 Web 配置。"""
+        if self.port <= 0 or self.port > 65535:
+            raise ValueError("web.port 必须在 1-65535 之间")
+        if not self.secret_key:
+            raise ValueError("web.secret_key 不能为空")
+        if not self.password and not self.password_hash:
+            raise ValueError("请设置 web.password 或 web.password_hash")
+
+
+@dataclass
 class AppConfig:
     """应用总配置。
 
@@ -134,6 +170,7 @@ class AppConfig:
         strategy: 默认策略。
         symbols: 关注标的列表。
         notifiers: 已启用的推送器配置列表。
+        web: Web 配置界面设置。
     """
 
     scan_interval_seconds: int = 60
@@ -142,9 +179,14 @@ class AppConfig:
     strategy: StrategyConfig = field(default_factory=StrategyConfig)
     symbols: List[SymbolConfig] = field(default_factory=list)
     notifiers: List[WeComNotifierConfig] = field(default_factory=list)
+    web: WebConfig = field(default_factory=WebConfig)
 
-    def validate(self) -> None:
-        """校验整份配置。"""
+    def validate(self, *, require_web_auth: bool = False) -> None:
+        """校验整份配置。
+
+        Args:
+            require_web_auth: True 时强制校验 Web 登录相关字段。
+        """
         if self.scan_interval_seconds < 10:
             raise ValueError("scan_interval_seconds 建议至少 10 秒")
         self.strategy.validate()
@@ -157,6 +199,52 @@ class AppConfig:
             raise ValueError("至少启用一个推送平台 notifiers")
         for notifier in enabled:
             notifier.validate()
+        if require_web_auth:
+            self.web.validate()
+
+
+def hash_password(password: str, *, salt: str | None = None, iterations: int = 120_000) -> str:
+    """生成 PBKDF2-SHA256 密码哈希。
+
+    Args:
+        password: 明文密码。
+        salt: 可选盐；为空时随机生成。
+        iterations: PBKDF2 迭代次数。
+
+    Returns:
+        形如 pbkdf2_sha256$iterations$salt$digest 的字符串。
+    """
+    if not password:
+        raise ValueError("密码不能为空")
+    salt_value = salt or secrets.token_hex(16)
+    digest = hashlib.pbkdf2_hmac(
+        "sha256",
+        password.encode("utf-8"),
+        salt_value.encode("utf-8"),
+        iterations,
+    ).hex()
+    return f"{PASSWORD_HASH_PREFIX}${iterations}${salt_value}${digest}"
+
+
+def verify_password(password: str, password_hash: str) -> bool:
+    """校验明文密码是否匹配哈希。
+
+    Args:
+        password: 用户输入的明文密码。
+        password_hash: 存储的哈希。
+
+    Returns:
+        匹配返回 True。
+    """
+    try:
+        algo, iterations_s, salt, expected = password_hash.split("$", 3)
+        if algo != PASSWORD_HASH_PREFIX:
+            return False
+        iterations = int(iterations_s)
+    except ValueError:
+        return False
+    actual = hash_password(password, salt=salt, iterations=iterations)
+    return hmac.compare_digest(actual, password_hash)
 
 
 def _merge_strategy(default: StrategyConfig, override: Optional[Dict[str, Any]]) -> StrategyConfig:
@@ -188,30 +276,86 @@ def _merge_strategy(default: StrategyConfig, override: Optional[Dict[str, Any]])
     )
 
 
-def load_config(path: str | Path) -> AppConfig:
-    """从 YAML 文件加载并校验配置。
+def _parse_web_config(raw_web: Optional[Dict[str, Any]]) -> WebConfig:
+    """解析 web 配置段。
+
+    Args:
+        raw_web: YAML 中的 web 字典。
+
+    Returns:
+        WebConfig 实例。
+    """
+    raw_web = raw_web or {}
+    secret_key = str(raw_web.get("secret_key") or "")
+    if not secret_key:
+        secret_key = os.environ.get("EMA_WEB_SECRET", "") or secrets.token_hex(24)
+    password = str(raw_web.get("password") or os.environ.get("EMA_WEB_PASSWORD", "") or "")
+    password_hash = str(raw_web.get("password_hash") or "")
+    return WebConfig(
+        enabled=bool(raw_web.get("enabled", True)),
+        host=str(raw_web.get("host", "127.0.0.1")),
+        port=int(raw_web.get("port", 8080)),
+        secret_key=secret_key,
+        password=password,
+        password_hash=password_hash,
+    )
+
+
+def load_raw_config(path: str | Path) -> Dict[str, Any]:
+    """读取原始 YAML 字典（不做完整业务校验）。
 
     Args:
         path: 配置文件路径。
 
     Returns:
-        校验通过的 AppConfig。
-
-    Raises:
-        FileNotFoundError: 配置文件不存在。
-        ValueError: 配置内容非法。
+        配置字典；文件不存在时返回带默认值的空骨架。
     """
     config_path = Path(path)
     if not config_path.exists():
-        raise FileNotFoundError(f"配置文件不存在: {config_path}")
-
+        return {
+            "scan_interval_seconds": 60,
+            "log_level": "INFO",
+            "state_file": "data/state.json",
+            "strategy": {
+                "fast_period": 50,
+                "slow_period": 100,
+                "intervals": ["4h", "8h", "1d"],
+                "alert_on": "both",
+                "closed_candle_only": True,
+            },
+            "symbols": [],
+            "notifiers": [
+                {
+                    "type": "wecom",
+                    "enabled": True,
+                    "webhook_url": "",
+                    "mention_all": False,
+                }
+            ],
+            "web": {
+                "enabled": True,
+                "host": "127.0.0.1",
+                "port": 8080,
+                "secret_key": secrets.token_hex(24),
+                "password": "admin123",
+            },
+        }
     with config_path.open("r", encoding="utf-8") as fp:
         raw: Dict[str, Any] = yaml.safe_load(fp) or {}
+    return raw
 
-    default_strategy = _merge_strategy(
-        StrategyConfig(),
-        raw.get("strategy"),
-    )
+
+def parse_config_dict(raw: Dict[str, Any], *, require_web_auth: bool = False) -> AppConfig:
+    """将字典解析为 AppConfig 并校验。
+
+    Args:
+        raw: 配置字典。
+        require_web_auth: 是否强制校验 Web 登录配置。
+
+    Returns:
+        AppConfig。
+    """
+    default_strategy = _merge_strategy(StrategyConfig(), raw.get("strategy"))
 
     symbols: List[SymbolConfig] = []
     for item in raw.get("symbols", []):
@@ -247,9 +391,105 @@ def load_config(path: str | Path) -> AppConfig:
         strategy=default_strategy,
         symbols=symbols,
         notifiers=notifiers,
+        web=_parse_web_config(raw.get("web")),
     )
-    app.validate()
+    app.validate(require_web_auth=require_web_auth)
     return app
+
+
+def load_config(path: str | Path, *, require_web_auth: bool = False) -> AppConfig:
+    """从 YAML 文件加载并校验配置。
+
+    Args:
+        path: 配置文件路径。
+        require_web_auth: 是否强制校验 Web 登录配置。
+
+    Returns:
+        校验通过的 AppConfig。
+
+    Raises:
+        FileNotFoundError: 配置文件不存在。
+        ValueError: 配置内容非法。
+    """
+    config_path = Path(path)
+    if not config_path.exists():
+        raise FileNotFoundError(f"配置文件不存在: {config_path}")
+    return parse_config_dict(load_raw_config(config_path), require_web_auth=require_web_auth)
+
+
+def save_config(path: str | Path, raw: Dict[str, Any]) -> None:
+    """校验并写入配置文件。
+
+    若 web.new_password 存在，会生成 password_hash 并移除明文密码字段。
+
+    Args:
+        path: 配置文件路径。
+        raw: 待保存的配置字典。
+
+    Raises:
+        ValueError: 配置校验失败。
+    """
+    payload = copy.deepcopy(raw)
+    web = dict(payload.get("web") or {})
+    new_password = str(web.pop("new_password", "") or "")
+    if new_password:
+        web["password_hash"] = hash_password(new_password)
+        web.pop("password", None)
+    elif web.get("password") and not web.get("password_hash"):
+        web["password_hash"] = hash_password(str(web["password"]))
+        web.pop("password", None)
+    payload["web"] = web
+
+    parse_config_dict(payload, require_web_auth=False)
+
+    config_path = Path(path)
+    config_path.parent.mkdir(parents=True, exist_ok=True)
+    with config_path.open("w", encoding="utf-8") as fp:
+        yaml.safe_dump(
+            payload,
+            fp,
+            allow_unicode=True,
+            sort_keys=False,
+            default_flow_style=False,
+        )
+
+
+def check_web_password(web: WebConfig, password: str) -> bool:
+    """校验 Web 登录密码。
+
+    优先使用 password_hash；否则回退明文 password（兼容示例配置）。
+    环境变量 EMA_WEB_PASSWORD 可覆盖明文密码。
+
+    Args:
+        web: Web 配置。
+        password: 用户输入。
+
+    Returns:
+        是否通过。
+    """
+    if web.password_hash:
+        return verify_password(password, web.password_hash)
+    expected = os.environ.get("EMA_WEB_PASSWORD") or web.password
+    if not expected:
+        return False
+    return hmac.compare_digest(password, expected)
+
+
+def public_config_view(raw: Dict[str, Any]) -> Dict[str, Any]:
+    """生成供前端展示的配置视图。
+
+    Args:
+        raw: 原始配置。
+
+    Returns:
+        前端可用的配置副本。
+    """
+    view = copy.deepcopy(raw)
+    web = dict(view.get("web") or {})
+    plain = bool(web.pop("password", None) or (raw.get("web") or {}).get("password"))
+    web["has_password"] = bool(web.get("password_hash") or plain)
+    view["web"] = web
+    return view
 
 
 def resolve_strategy(symbol: SymbolConfig, default: StrategyConfig) -> StrategyConfig:

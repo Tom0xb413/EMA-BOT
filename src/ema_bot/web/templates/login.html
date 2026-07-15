@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>登录 · EMA Bot</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=Syne:wght@600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body class="page-login">
+  <div class="login-atmosphere" aria-hidden="true"></div>
+  <main class="login-stage">
+    <p class="brand">EMA BOT</p>
+    <h1 class="login-title">配置中心</h1>
+    <p class="login-sub">输入访问密码以管理标的、策略与推送</p>
+
+    <form class="login-form" method="post" action="/login" autocomplete="current-password">
+      {% if error %}
+      <div class="banner banner-error" role="alert">{{ error }}</div>
+      {% endif %}
+      <label class="field">
+        <span>访问密码</span>
+        <input type="password" name="password" required autofocus placeholder="请输入密码" />
+      </label>
+      <button type="submit" class="btn btn-primary">进入配置</button>
+    </form>
+  </main>
+  <script src="/static/motion.js"></script>
+</body>
+</html>
